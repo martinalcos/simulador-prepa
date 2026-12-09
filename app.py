@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pydeck as pdk  # viene incluido con streamlit
 import streamlit as st
 
 st.set_page_config(page_title="¿Dónde pongo la próxima preparatoria?", layout="wide")
@@ -75,19 +76,40 @@ col2.metric(
 col3.metric("Jóvenes que acercaste", f"{jovenes_acercados:,}")
 
 
-def capa(df, color, tamano):
-    return pd.DataFrame({"lat": df["lat"], "lon": df["lon"], "color": color, "tamano": tamano})
+def capa(df, color, tamano, nombre, detalle, altura):
+    return pd.DataFrame(
+        {
+            "lat": df["lat"].astype(float),
+            "lon": df["lon"].astype(float),
+            "color": color,
+            "tamano": tamano,
+            "nombre": nombre,
+            "detalle": detalle,
+            "altura": altura,
+        }
+    )
+
+
+def capa_localidades(df, color):
+    jov = df["jovenes_15a17"]
+    detalle = [
+        f"{j:,} jóvenes de 15 a 17 · {km:.1f} km a una prepa"
+        for j, km in zip(jov, km_nueva[df.index])
+    ]
+    # Raíz cuadrada para que las localidades grandes no tapen a las demás.
+    return capa(df, color, 300.0, df["etiqueta"], detalle, 1000 + np.sqrt(jov) * 2000)
 
 
 capas = [
-    capa(localidades[lejos_despues], ROJO, 300.0),
-    capa(localidades[acercadas], VERDE, 400.0),
-    capa(prepas, AZUL, 500.0),
+    capa_localidades(localidades[lejos_despues], ROJO),
+    capa_localidades(localidades[acercadas], VERDE),
+    capa(prepas, AZUL, 500.0, prepas["nombre"], prepas["sostenimiento"], 6000.0),
 ]
 if nueva is not None:
-    capas.append(capa(nueva.to_frame().T, AMARILLO, 1500.0))
+    capas.append(
+        capa(nueva.to_frame().T, AMARILLO, 1500.0, f"Prepa nueva en {eleccion}", "", 50000.0)
+    )
 puntos = pd.concat(capas, ignore_index=True).dropna(subset=["lat", "lon"])
-puntos[["lat", "lon"]] = puntos[["lat", "lon"]].astype(float)
 
 leyenda = [
     f"🔴 Localidades a más de {radio_km} km de una preparatoria",
@@ -95,5 +117,35 @@ leyenda = [
 ]
 if nueva is not None:
     leyenda += ["🟢 Localidades que acercaste", f"🟡 Prepa nueva en {eleccion}"]
+
+vista_3d = st.toggle("Ver el mapa en 3D")
+if vista_3d:
+    leyenda.append("Altura de las columnas rojas y verdes: jóvenes de 15 a 17 años")
 st.caption(" &nbsp;&nbsp; ".join(leyenda))
-st.map(puntos, latitude="lat", longitude="lon", color="color", size="tamano")
+
+if vista_3d:
+    puntos["rgba"] = puntos["color"].map(
+        lambda h: [int(h[i : i + 2], 16) for i in (1, 3, 5)] + [220]
+    )
+    columnas = pdk.Layer(
+        "ColumnLayer",
+        data=puntos,
+        get_position=["lon", "lat"],
+        get_elevation="altura",
+        get_fill_color="rgba",
+        radius=1800,
+        extruded=True,
+        pickable=True,
+        auto_highlight=True,
+    )
+    vista = pdk.ViewState(latitude=20.8, longitude=-89.0, zoom=7.3, pitch=50, bearing=-15)
+    st.pydeck_chart(
+        pdk.Deck(
+            layers=[columnas],
+            initial_view_state=vista,
+            tooltip={"html": "<b>{nombre}</b><br/>{detalle}"},
+        )
+    )
+    st.caption("Arrastra con clic derecho (o Ctrl + arrastrar) para girar e inclinar el mapa.")
+else:
+    st.map(puntos, latitude="lat", longitude="lon", color="color", size="tamano")
